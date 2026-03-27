@@ -1,0 +1,11 @@
+.next
+.vscode
+node_modules
+coverage
+dist
+out
+.DS_Store
+*.log
+next-env.d.ts
+data
+public/uploads/*

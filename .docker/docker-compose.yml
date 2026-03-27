@@ -1,0 +1,55 @@
+version: "3.8"
+
+services:
+  broker:
+    image: docker.io/library/redis:7
+    restart: unless-stopped
+    volumes:
+      - redisdata:/data
+
+  db:
+    image: docker.io/library/postgres:15
+    restart: unless-stopped
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: paperless
+      POSTGRES_USER: paperless
+      POSTGRES_PASSWORD: super_secret_database_password # <-- Hier ein gutes Passwort eintragen!
+
+  webserver:
+    image: ghcr.io/paperless-ngx/paperless-ngx:latest
+    restart: unless-stopped
+    depends_on:
+      - db
+      - broker
+    ports:
+      - "8000:8000"
+    volumes:
+      - data:/usr/src/paperless/data
+      - media:/usr/src/paperless/media
+      - export:/usr/src/paperless/export
+      - consume:/usr/src/paperless/consume
+    environment:
+      PAPERLESS_REDIS: redis://broker:6379
+      PAPERLESS_DBHOST: db
+      PAPERLESS_DBNAME: paperless
+      PAPERLESS_DBUSER: paperless
+      PAPERLESS_DBPASS: super_secret_database_password # <-- Muss mit dem Passwort von 'db' oben übereinstimmen!
+      
+      # Grundeinstellungen
+      PAPERLESS_TIME_ZONE: Europe/Berlin
+      PAPERLESS_OCR_LANGUAGE: deu # Deutsch als Hauptsprache für die Texterkennung
+      PAPERLESS_OCR_LANGUAGES: eng # Englisch zusätzlich unterstützen
+      
+      # Automatischer Admin-User (nur für den ersten Start)
+      PAPERLESS_ADMIN_USER: admin
+      PAPERLESS_ADMIN_PASSWORD: admin_password # <-- Ändern! Das ist dein Login fürs Backend.
+
+volumes:
+  data:
+  media:
+  pgdata:
+  redisdata:
+  export:
+  consume:
