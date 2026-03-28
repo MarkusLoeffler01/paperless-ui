@@ -47,3 +47,11 @@ export type UploadPayload = {
   documentDate: string;
   notes: string;
 };
+
+export type UploadInspection = {
+  source: "ocr" | "filename" | "none";
+  extractedText: string;
+  confidence: number | null;
+  summary: string;
+  suggestions: Partial<UploadPayload>;
+};

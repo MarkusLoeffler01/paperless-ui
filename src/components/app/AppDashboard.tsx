@@ -38,7 +38,8 @@ import type {
   DocumentCategory,
   DocumentRecord,
   DocumentRepositoryStatus,
-  DocumentStatus
+  DocumentStatus,
+  UploadInspection
 } from "@/types/documents";
 
 type AppSection = "scan" | "documents" | "export";
@@ -166,6 +167,7 @@ export function AppDashboard({ user }: { user: SessionUser }) {
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
   const [repositoryStatus, setRepositoryStatus] = useState<DocumentRepositoryStatus | null>(null);
   const [loading, setLoading] = useState(true);
+  const [inspecting, setInspecting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [editingDocument, setEditingDocument] = useState<DocumentRecord | null>(null);
   const [passkeys, setPasskeys] = useState<PasskeyRecord[]>([]);
@@ -176,6 +178,8 @@ export function AppDashboard({ user }: { user: SessionUser }) {
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<"alle" | DocumentCategory>("alle");
   const [statusFilter, setStatusFilter] = useState<"alle" | DocumentStatus>("alle");
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [inspection, setInspection] = useState<UploadInspection | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [uploadState, setUploadState] = useState({
     title: "",
@@ -285,13 +289,64 @@ export function AppDashboard({ user }: { user: SessionUser }) {
       return;
     }
 
+    setInspecting(true);
+    setMessage(null);
+    setSelectedFile(file);
+    setInspection(null);
+
+    try {
+      const formData = new FormData();
+      formData.set("file", file);
+      const response = await fetch("/api/uploads/inspect", {
+        method: "POST",
+        body: formData
+      });
+
+      if (!response.ok) {
+        const data = (await response.json()) as { error?: string };
+        throw new Error(data.error ?? "Upload fehlgeschlagen.");
+      }
+
+      const data = (await response.json()) as {
+        inspection?: UploadInspection;
+      };
+      const nextInspection = data.inspection ?? null;
+      setInspection(nextInspection);
+      setUploadState((current) => ({
+        ...current,
+        title: nextInspection?.suggestions.title || cleanFileName(file.name),
+        category: nextInspection?.suggestions.category ?? current.category,
+        issuer: nextInspection?.suggestions.issuer ?? "",
+        amount:
+          typeof nextInspection?.suggestions.amount === "number"
+            ? String(nextInspection.suggestions.amount)
+            : "",
+        taxYear: nextInspection?.suggestions.taxYear ?? "",
+        documentDate:
+          nextInspection?.suggestions.documentDate || new Date().toISOString().slice(0, 10)
+      }));
+      setMessage(nextInspection?.summary ?? "Analyse abgeschlossen.");
+    } catch (error) {
+      setSelectedFile(null);
+      setInspection(null);
+      setMessage(error instanceof Error ? error.message : "Upload fehlgeschlagen.");
+    } finally {
+      setInspecting(false);
+    }
+  }
+
+  async function handleUploadSelected() {
+    if (!selectedFile) {
+      return;
+    }
+
     setUploading(true);
     setMessage(null);
 
     try {
       const formData = new FormData();
-      formData.set("file", file);
-      formData.set("title", uploadState.title || file.name);
+      formData.set("file", selectedFile);
+      formData.set("title", uploadState.title || selectedFile.name);
       formData.set("category", uploadState.category);
       formData.set("issuer", uploadState.issuer);
       formData.set("amount", uploadState.amount);
@@ -316,6 +371,8 @@ export function AppDashboard({ user }: { user: SessionUser }) {
       };
       setRepositoryStatus(data.status ?? null);
       await loadDocuments();
+      setSelectedFile(null);
+      setInspection(null);
       setUploadState((current) => ({
         ...current,
         title: "",
@@ -533,10 +590,40 @@ export function AppDashboard({ user }: { user: SessionUser }) {
                   <Box>
                     <Typography variant="h5">Neuen Scan anlegen</Typography>
                     <Typography color="text.secondary">
-                      Die wichtigsten Felder zuerst, der Rest bleibt bewusst leichtgewichtig.
+                      Bild erst analysieren, Felder pruefen und dann erst speichern.
                     </Typography>
                   </Box>
                 </Stack>
+
+                {selectedFile ? (
+                  <Box
+                    sx={{
+                      px: 2,
+                      py: 1.5,
+                      borderRadius: "20px",
+                      backgroundColor: "rgba(248, 251, 255, 0.98)",
+                      border: "1px solid rgba(22, 119, 255, 0.1)"
+                    }}
+                  >
+                    <Stack spacing={1}>
+                      <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                        Ausgewaehlte Datei: {selectedFile.name}
+                      </Typography>
+                      <Typography variant="body2" color="text.secondary">
+                        {inspection?.summary ??
+                          (inspecting
+                            ? "Inhalt wird analysiert..."
+                            : "Du kannst die vorgeschlagenen Felder jetzt pruefen.")}
+                      </Typography>
+                      {inspection?.extractedText ? (
+                        <Typography variant="caption" color="text.secondary">
+                          OCR-Auszug: {inspection.extractedText.slice(0, 180)}
+                          {inspection.extractedText.length > 180 ? "..." : ""}
+                        </Typography>
+                      ) : null}
+                    </Stack>
+                  </Box>
+                ) : null}
 
                 <TextField
                   id="scan-title"
@@ -660,19 +747,26 @@ export function AppDashboard({ user }: { user: SessionUser }) {
                     variant="contained"
                     startIcon={<CameraAltRoundedIcon />}
                     onClick={() => fileInputRef.current?.click()}
-                    disabled={uploading}
+                    disabled={inspecting || uploading}
                     fullWidth
                     sx={{ minHeight: 58 }}
                   >
-                    {uploading ? "Wird hochgeladen..." : "Mit Kamera oder Datei aufnehmen"}
+                    {inspecting
+                      ? "Bild wird analysiert..."
+                      : uploading
+                        ? "Wird gespeichert..."
+                        : selectedFile
+                          ? "Anderes Bild waehlen"
+                          : "Mit Kamera oder Datei aufnehmen"}
                   </Button>
                   <Button
                     variant="outlined"
                     startIcon={<AddRoundedIcon />}
-                    onClick={() => setSection("documents")}
+                    onClick={() => void handleUploadSelected()}
+                    disabled={!selectedFile || inspecting || uploading}
                     fullWidth
                   >
-                    Vorhandene Dokumente ansehen
+                    Jetzt speichern
                   </Button>
                 </Stack>
               </Stack>
@@ -1144,4 +1238,8 @@ export function AppDashboard({ user }: { user: SessionUser }) {
       </Dialog>
     </Box>
   );
+}
+
+function cleanFileName(fileName: string) {
+  return fileName.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
 }
